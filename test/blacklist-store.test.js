@@ -600,6 +600,9 @@ test('Pages publisher writes only public IDs and dates to the repository snapsho
   }]);
   assert.equal(JSON.stringify(snapshot).includes('moderator-id'), false);
   assert.equal(requests[1].options.headers.Authorization, 'Bearer test-token');
+  assert.equal(requests[2].options.method, 'POST');
+  assert.match(requests[2].url, /\/dispatches$/);
+  assert.deepEqual(JSON.parse(requests[2].options.body), { event_type: 'blacklist-data-updated' });
 });
 
 test('Pages publisher retries a conflicting snapshot write against the latest content', async () => {
@@ -626,6 +629,7 @@ test('Pages publisher retries a conflicting snapshot write against the latest co
           }),
         };
       }
+      if (options.method === 'POST') return { ok: true, status: 204 };
       writeCount += 1;
       if (writeCount === 1) {
         return { ok: false, status: 409, json: async () => ({ message: 'Conflict' }) };
@@ -643,7 +647,7 @@ test('Pages publisher retries a conflicting snapshot write against the latest co
   assert.equal(published, true);
   assert.equal(readCount, 2);
   assert.equal(writeCount, 2);
-  const finalBody = JSON.parse(requests.at(-1).options.body);
+  const finalBody = JSON.parse(requests.filter((request) => request.options.method === 'PUT').at(-1).options.body);
   assert.equal(finalBody.sha, 'new-sha');
   const snapshot = JSON.parse(Buffer.from(finalBody.content, 'base64').toString('utf8'));
   assert.deepEqual(snapshot.entries.map((entry) => entry.userId).sort(), [
@@ -712,11 +716,32 @@ test('Pages publisher retries with the configured GitHub token when the Pages to
   });
 
   assert.equal(await publisher.publish([], 'Relay. Blacklists'), true);
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4);
   assert.equal(requests[0].options.headers.Authorization, 'Bearer rejected-pages-token');
   assert.equal(requests[1].options.headers.Authorization, 'Bearer valid-github-token');
   assert.equal(requests[2].options.headers.Authorization, 'Bearer valid-github-token');
+  assert.equal(requests[3].options.headers.Authorization, 'Bearer valid-github-token');
   assert.equal(warnings.length, 1);
+});
+
+test('Pages publisher reports when the snapshot is saved but deployment dispatch is denied', async () => {
+  const errors = [];
+  const publisher = createPagesPublisher({
+    token: 'test-token',
+    repository: 'owner/repo',
+    logger: { warn() {}, error(message) { errors.push(message); } },
+    fetchImpl: async (url, options = {}) => {
+      if (!options.method) {
+        return { ok: false, status: 404 };
+      }
+      if (options.method === 'PUT') return { ok: true, status: 201 };
+      return { ok: false, status: 403, json: async () => ({ message: 'Resource not accessible by integration' }) };
+    },
+  });
+
+  assert.equal(await publisher.publish([], 'Relay. Blacklists'), false);
+  assert.match(errors[0], /Snapshot was saved, but Pages deployment could not be triggered/);
+  assert.match(errors[0], /Contents read\/write permission/);
 });
 
 test('Pages sync preserves prior records unless an explicit removal is recorded', async () => {
@@ -744,6 +769,7 @@ test('Pages sync preserves prior records unless an explicit removal is recorded'
           }),
         };
       }
+      if (options.method === 'POST') return { ok: true, status: 204 };
       return { ok: true, status: 200 };
     },
   });
@@ -775,6 +801,7 @@ test('snapshot tombstones prevent stale syncs from restoring removed records but
       if (!options.method) {
         return { ok: true, status: 200, json: async () => ({ sha: 'current-sha', content: Buffer.from(JSON.stringify(snapshot)).toString('base64') }) };
       }
+      if (options.method === 'POST') return { ok: true, status: 204 };
       snapshot = JSON.parse(Buffer.from(JSON.parse(options.body).content, 'base64').toString('utf8'));
       return { ok: true, status: 200 };
     },

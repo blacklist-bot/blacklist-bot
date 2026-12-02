@@ -163,6 +163,26 @@ function createPagesPublisher({
         return false;
       }
 
+      const deploymentResponse = await fetchImpl(
+        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/dispatches`,
+        {
+          method: 'POST',
+          headers: { ...headersFor(activeToken), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ event_type: 'blacklist-data-updated' }),
+        },
+      );
+      if (!deploymentResponse.ok) {
+        let detail = '';
+        try {
+          detail = (await deploymentResponse.json()).message || '';
+        } catch {}
+        logger.error(
+          `Snapshot was saved, but Pages deployment could not be triggered (HTTP ${deploymentResponse.status})` +
+          `${detail ? `: ${detail}` : ''}. The bot token needs Contents read/write permission to this repository.`,
+        );
+        return false;
+      }
+
       return true;
     } catch (error) {
       logger.error('Could not publish public blacklist data:', error.message);
