@@ -1,6 +1,10 @@
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
+const Database = require('better-sqlite3');
 const { createBlacklistStore } = require('../src/blacklist-store');
 const { canManageBlacklist, canRunDeepSearch, parseAdminIds } = require('../src/authorization');
 const { enforceBlacklist } = require('../src/blacklist-enforcement');
@@ -44,32 +48,87 @@ test('blacklist entries are unique per user and server', () => {
   const store = createBlacklistStore(':memory:');
 
   try {
-    assert.equal(store.add('guild-a', 'user-1', 'reason', 'mod-1', '', '', '', 'relayuser'), true);
+    assert.equal(store.add('guild-a', 'user-1', 'reason', 'mod-1', '', '', '', 'relayuser', 'rbxuser'), true);
     assert.equal(store.add('guild-a', 'user-1', 'duplicate', 'mod-2'), false);
     assert.equal(store.add('guild-b', 'user-1', '', 'mod-2'), true);
     assert.equal(store.get('guild-a', 'user-1').reason, 'reason');
     assert.equal(store.get('guild-a', 'user-1').username, 'relayuser');
-    store.recordHistory('guild-a', 'user-1', 'added', 'mod-1', store.get('guild-a', 'user-1'));
-    store.recordHistory('guild-a', 'user-1', 'removed', 'mod-2', store.get('guild-a', 'user-1'), 'Appeal accepted');
-    assert.deepEqual(store.history('guild-a', 'user-1', 2).map((entry) => entry.action), ['removed', 'added']);
+    const blacklistId = store.get('guild-a', 'user-1').blacklist_id;
+    assert.match(blacklistId, /^RB-[A-F0-9]{12}$/);
+    assert.equal(store.get('guild-a', 'user-1').roblox_username, 'rbxuser');
+    assert.equal(store.getByBlacklistId('guild-a', blacklistId).user_id, 'user-1');
+    assert.equal(store.updateEntry('guild-a', blacklistId, {
+      user_id: 'user-2',
+      username: 'newname',
+      roblox_username: 'newroblox',
+      reason: 'updated reason',
+      proof_url: 'https://proof.example/evidence',
+      proof_image_url: '',
+      proof_image_type: '',
+    }), true);
+    assert.equal(store.get('guild-a', 'user-2').blacklist_id, blacklistId);
+    assert.equal(store.get('guild-a', 'user-2').roblox_username, 'newroblox');
+    store.recordHistory('guild-a', 'user-2', 'added', 'mod-1', store.get('guild-a', 'user-2'));
+    store.recordHistory('guild-a', 'user-2', 'removed', 'mod-2', store.get('guild-a', 'user-2'), 'Appeal accepted');
+    assert.deepEqual(store.history('guild-a', 'user-2', 2).map((entry) => entry.action), ['removed', 'added']);
     assert.deepEqual(store.removedUserIds('guild-a'), []);
     assert.equal(store.list('guild-a').length, 1);
     assert.deepEqual(
       store.listAll().map((entry) => entry.guild_id),
       ['guild-a', 'guild-b'],
     );
-    assert.equal(store.remove('guild-a', 'user-1'), true);
-    assert.deepEqual(store.removedUserIds('guild-a'), ['user-1']);
-    assert.equal(store.get('guild-a', 'user-1'), undefined);
+    assert.equal(store.remove('guild-a', 'user-2'), true);
+    assert.deepEqual(store.removedUserIds('guild-a'), ['user-2']);
+    assert.equal(store.get('guild-a', 'user-2'), undefined);
     assert.ok(store.get('guild-b', 'user-1'));
-    assert.equal(store.addManagedBan('target-guild', 'guild-a', 'user-1'), true);
+    assert.equal(store.addManagedBan('target-guild', 'guild-a', 'user-2'), true);
     assert.deepEqual(store.listManagedBans('target-guild', 'guild-a'), [
-      { target_guild_id: 'target-guild', source_guild_id: 'guild-a', user_id: 'user-1' },
+      { target_guild_id: 'target-guild', source_guild_id: 'guild-a', user_id: 'user-2' },
     ]);
-    assert.equal(store.removeManagedBan('target-guild', 'guild-a', 'user-1'), true);
+    assert.equal(store.removeManagedBan('target-guild', 'guild-a', 'user-2'), true);
     assert.deepEqual(store.listManagedBans('target-guild', 'guild-a'), []);
   } finally {
     store.close();
+  }
+});
+
+test('existing blacklist entries receive stable unique IDs during migration', () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'blacklist-migration-'));
+  const databasePath = path.join(directory, 'blacklist.sqlite');
+  const legacyDatabase = new Database(databasePath);
+  legacyDatabase.exec(`
+    CREATE TABLE blacklist (
+      guild_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      username TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      proof_url TEXT NOT NULL DEFAULT '',
+      proof_image_url TEXT NOT NULL DEFAULT '',
+      proof_image_type TEXT NOT NULL DEFAULT '',
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (guild_id, user_id)
+    );
+    INSERT INTO blacklist (guild_id, user_id, created_by)
+    VALUES ('guild-a', '12345678901234567', 'mod-1');
+  `);
+  legacyDatabase.close();
+
+  try {
+    const store = createBlacklistStore(databasePath);
+    const migratedId = store.get('guild-a', '12345678901234567').blacklist_id;
+    store.close();
+
+    const reopenedStore = createBlacklistStore(databasePath);
+    try {
+      assert.match(migratedId, /^RB-[A-F0-9]{12}$/);
+      assert.equal(reopenedStore.get('guild-a', '12345678901234567').blacklist_id, migratedId);
+      assert.equal(reopenedStore.get('guild-a', '12345678901234567').roblox_username, '');
+    } finally {
+      reopenedStore.close();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 
@@ -409,6 +468,7 @@ test('slash-command descriptions use Relay. Blacklists and stay within Discord l
   assert.equal(blacklist.description, 'Manage Relay. Blacklists');
   assert.equal(blacklist.options.find((option) => option.name === 'list').description, 'List users in Relay. Blacklists');
   assert.equal(deepSearch.description, 'Ban users in Relay. Blacklists');
+  assert.ok(blacklist.options.some((option) => option.name === 'edit'));
   assert.ok(reportUser.options.some((option) => option.name === 'user_id' && option.required));
   assert.ok(reportUser.options.some((option) => option.name === 'reason' && option.required));
   assert.ok(reportUser.options.some((option) => option.name === 'proof_url' && !option.required));
@@ -417,8 +477,15 @@ test('slash-command descriptions use Relay. Blacklists and stay within Discord l
   assert.ok(commands.every((command) => command.description.length <= 100));
   assert.ok(blacklist.options.every((option) => option.description.length <= 100));
   const add = blacklist.options.find((option) => option.name === 'add');
+  const edit = blacklist.options.find((option) => option.name === 'edit');
   assert.ok(add.options.some((option) => option.name === 'proof_url' && option.required === false));
   assert.ok(add.options.some((option) => option.name === 'proof_image' && option.required === false));
+  assert.ok(add.options.some((option) => option.name === 'roblox_username' && option.required === false));
+  assert.ok(edit.options.some((option) => option.name === 'blacklist_id' && option.required));
+  assert.ok(edit.options.some((option) => option.name === 'user_id' && option.required === false));
+  assert.ok(edit.options.some((option) => option.name === 'proof_url' && option.required === false));
+  assert.ok(edit.options.some((option) => option.name === 'proof_image' && option.required === false));
+  assert.ok(edit.options.some((option) => option.name === 'clear_proof' && option.required === false));
 });
 
 test('Pages publisher writes only public IDs and dates to the repository snapshot', async () => {
@@ -437,7 +504,9 @@ test('Pages publisher writes only public IDs and dates to the repository snapsho
 
   const published = await publisher.publish([{
     user_id: '123456789012345678',
+    blacklist_id: 'RB-0123456789AB',
     username: 'relayuser',
+    roblox_username: 'robloxuser',
     created_at: '2026-10-26 12:00:00',
     reason: 'Public reason',
     proof_url: 'https://evidence.example/case',
@@ -453,8 +522,11 @@ test('Pages publisher writes only public IDs and dates to the repository snapsho
   assert.equal(snapshot.sourceGuildName, 'Relay. Blacklists');
   assert.deepEqual(snapshot.entries, [{
     userId: '123456789012345678',
+    blacklistId: 'RB-0123456789AB',
     username: 'relayuser',
+    robloxUsername: 'robloxuser',
     addedAt: '2026-10-26 12:00:00',
+    updatedAt: '2026-10-26 12:00:00',
     reason: 'Public reason',
     proofUrl: 'https://evidence.example/case',
     proofImageUrl: 'https://cdn.example/proof.png',

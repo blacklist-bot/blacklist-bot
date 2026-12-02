@@ -36,14 +36,18 @@ function createPagesPublisher({
       .filter((entry) => /^\d{17,20}$/.test(entry.user_id))
       .map((entry) => ({
         userId: entry.user_id,
+        blacklistId: String(entry.blacklist_id || ''),
         username: String(entry.username || '').slice(0, 100),
+        robloxUsername: String(entry.roblox_username || '').slice(0, 100),
         addedAt: entry.created_at,
+        updatedAt: entry.updated_at || entry.created_at,
         reason: String(entry.reason || '').slice(0, 400),
         proofUrl: normalizeHttpUrl(entry.proof_url),
         proofImageUrl: normalizeHttpUrl(entry.proof_image_url),
         proofImageType: String(entry.proof_image_type || '').slice(0, 100),
       }));
     const removedHashes = new Set(removedUserIds.map(hashUserId));
+    const addedHashes = new Set(addedUserIds.map(hashUserId));
     const publicData = {
       sourceGuildName: sourceGuildName || 'Relay. Blacklists',
       generatedAt: new Date().toISOString(),
@@ -62,14 +66,17 @@ function createPagesPublisher({
           for (const hash of currentData.removedUserHashes || []) {
             if (/^[a-f0-9]{64}$/.test(hash)) removedHashes.add(hash);
           }
-          for (const userId of addedUserIds) removedHashes.delete(hashUserId(userId));
+          for (const hash of addedHashes) removedHashes.delete(hash);
           if (Array.isArray(currentData.entries)) {
             for (const entry of currentData.entries) {
               if (/^\d{17,20}$/.test(entry.userId) && !removedHashes.has(hashUserId(entry.userId))) {
                 publicData.entries.push({
                   userId: entry.userId,
+                  blacklistId: String(entry.blacklistId || ''),
                   username: String(entry.username || '').slice(0, 100),
+                  robloxUsername: String(entry.robloxUsername || '').slice(0, 100),
                   addedAt: String(entry.addedAt || ''),
+                  updatedAt: String(entry.updatedAt || entry.addedAt || ''),
                   reason: String(entry.reason || '').slice(0, 400),
                   proofUrl: normalizeHttpUrl(entry.proofUrl),
                   proofImageUrl: normalizeHttpUrl(entry.proofImageUrl),

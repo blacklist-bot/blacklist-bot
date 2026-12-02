@@ -30,6 +30,13 @@ function createCommands() {
           )
           .addStringOption((option) =>
             option
+              .setName('roblox_username')
+              .setDescription('Roblox username for this user')
+              .setMaxLength(100)
+              .setRequired(false),
+          )
+          .addStringOption((option) =>
+            option
               .setName('proof_url')
               .setDescription('Public link to evidence or an image')
               .setMaxLength(500)
@@ -59,6 +66,60 @@ function createCommands() {
               .setName('reason')
               .setDescription('Reason for removing the blacklist entry')
               .setMaxLength(400)
+              .setRequired(false),
+          ),
+      )
+      .addSubcommand((subcommand) =>
+        subcommand
+          .setName('edit')
+          .setDescription(`Edit an entry in ${blacklistLabel}`)
+          .addStringOption((option) =>
+            option
+              .setName('blacklist_id')
+              .setDescription('Unique blacklist record ID')
+              .setMinLength(15)
+              .setMaxLength(15)
+              .setRequired(true),
+          )
+          .addStringOption((option) =>
+            option
+              .setName('user_id')
+              .setDescription('Replacement Discord user ID')
+              .setMinLength(17)
+              .setMaxLength(20)
+              .setRequired(false),
+          )
+          .addStringOption((option) =>
+            option
+              .setName('reason')
+              .setDescription('Updated reason')
+              .setMaxLength(400)
+              .setRequired(false),
+          )
+          .addStringOption((option) =>
+            option
+              .setName('roblox_username')
+              .setDescription('Updated Roblox username')
+              .setMaxLength(100)
+              .setRequired(false),
+          )
+          .addStringOption((option) =>
+            option
+              .setName('proof_url')
+              .setDescription('Updated public evidence link')
+              .setMaxLength(500)
+              .setRequired(false),
+          )
+          .addAttachmentOption((option) =>
+            option
+              .setName('proof_image')
+              .setDescription('Replace the evidence image')
+              .setRequired(false),
+          )
+          .addBooleanOption((option) =>
+            option
+              .setName('clear_proof')
+              .setDescription('Remove the current evidence link and image')
               .setRequired(false),
           ),
       )

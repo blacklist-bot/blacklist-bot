@@ -84,7 +84,7 @@ async function syncPublicBlacklist() {
   );
 }
 
-async function sendBlacklistAudit(action, interaction, userId, reason, unbanned) {
+async function sendBlacklistAudit(action, interaction, userId, reason, unbanned, entry = {}) {
   if (!auditWebhook) return;
 
   const embed = new EmbedBuilder()
@@ -98,6 +98,18 @@ async function sendBlacklistAudit(action, interaction, userId, reason, unbanned)
     )
     .setTimestamp();
 
+  if (entry.blacklist_id) {
+    embed.addFields({ name: 'Blacklist ID', value: entry.blacklist_id });
+  }
+  if (entry.roblox_username) {
+    embed.addFields({ name: 'Roblox username', value: entry.roblox_username.slice(0, 1024) });
+  }
+  if (entry.proof_url) {
+    embed.addFields({ name: 'Evidence link', value: entry.proof_url.slice(0, 1024) });
+  }
+  if (entry.proof_image_url) {
+    embed.addFields({ name: 'Evidence image', value: entry.proof_image_url.slice(0, 1024) });
+  }
   if (typeof unbanned === 'boolean') {
     embed.addFields({ name: 'User unbanned', value: unbanned ? 'Yes' : 'No' });
   }
@@ -148,7 +160,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
   if (
     interaction.commandName === 'blacklist' &&
-    ['add', 'remove'].includes(interaction.options.getSubcommand()) &&
+    ['add', 'remove', 'edit'].includes(interaction.options.getSubcommand()) &&
     interaction.guildId !== blacklistSourceGuildId
   ) {
     const sourceName = await getBlacklistSourceName();
@@ -160,7 +172,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
   if (
     interaction.commandName === 'blacklist' &&
-    ['add', 'remove'].includes(interaction.options.getSubcommand())
+    ['add', 'remove', 'edit'].includes(interaction.options.getSubcommand())
   ) {
     const memberRoles = interaction.member?.roles;
     const roleIds = Array.isArray(memberRoles)
@@ -177,7 +189,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       adminIds: blacklistAdminIds,
     })) {
       await interaction.reply({
-        content: `You need the Ban Members permission or the source server's blacklist manager role to add or remove entries.`,
+        content: `You need the Ban Members permission or the source server's blacklist manager role to manage entries.`,
         ephemeral: true,
       });
       return;
@@ -308,7 +320,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         const pageEntries = entries.slice((page - 1) * pageSize, page * pageSize);
         const lines = pageEntries.map((entry) => {
           const reason = entry.reason ? `: ${entry.reason.slice(0, 120)}` : '';
-          return `• <@${entry.user_id}> (${entry.user_id})${reason}`;
+          return `• **${entry.blacklist_id}** <@${entry.user_id}> (${entry.user_id})${reason}`;
         });
         await interaction.reply({
           content: `**${sourceName} server blacklist (${page}/${pageCount})**\n${lines.join('\n')}`,
@@ -318,13 +330,14 @@ client.on(Events.InteractionCreate, async (interaction) => {
       }
 
       const userId = interaction.options.getString('user_id');
-      if (!/^\d{17,20}$/.test(userId)) {
+      if (subcommand !== 'edit' && !/^\d{17,20}$/.test(userId)) {
         await interaction.reply({ content: 'Enter a valid Discord user ID.', ephemeral: true });
         return;
       }
 
       if (subcommand === 'add') {
         const reason = interaction.options.getString('reason')?.trim() ?? '';
+        const robloxUsername = interaction.options.getString('roblox_username')?.trim() ?? '';
         const proofUrlInput = interaction.options.getString('proof_url')?.trim() ?? '';
         const proofUrl = normalizeHttpUrl(proofUrlInput);
         const proofImage = interaction.options.getAttachment('proof_image');
@@ -353,7 +366,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
           proofImage?.url ?? '',
           proofImage?.contentType ?? '',
           username,
+          robloxUsername,
         );
+        const addedEntry = store.get(blacklistSourceGuildId, userId);
         await sendBlacklistNotice(client, userId, interaction.guild, reason);
         try {
           await interaction.guild.members.ban(userId, { reason: reasonForBan(reason, interaction.user.id) });
@@ -362,16 +377,17 @@ client.on(Events.InteractionCreate, async (interaction) => {
           throw error;
         }
 
-        store.recordHistory(blacklistSourceGuildId, userId, 'added', interaction.user.id, {
-          username,
-          reason,
-          proof_url: proofUrl,
-          proof_image_url: proofImage?.url ?? '',
-          proof_image_type: proofImage?.contentType ?? '',
-        });
+        store.recordHistory(blacklistSourceGuildId, userId, 'added', interaction.user.id, store.get(blacklistSourceGuildId, userId));
         await syncPublicBlacklist();
-        await sendBlacklistAudit('added', interaction, userId, reason);
-          await interaction.editReply(`Blacklisted and banned <@${userId}> from this server.`);
+        await sendBlacklistAudit(
+          'added',
+          interaction,
+          userId,
+          reason,
+          undefined,
+          store.get(blacklistSourceGuildId, userId),
+        );
+        await interaction.editReply(`Blacklisted and banned <@${userId}> from this server.`);
         return;
       }
 
@@ -394,9 +410,103 @@ client.on(Events.InteractionCreate, async (interaction) => {
           if (error.code !== 10026) throw error;
         }
 
-        await sendBlacklistAudit('removed', interaction, userId, reason, unbanned);
+        await sendBlacklistAudit('removed', interaction, userId, reason, unbanned, existingEntry);
         const status = unbanned ? ' and unbanned them' : '';
         await interaction.reply({ content: `Removed <@${userId}> from this server's blacklist${status}.`, ephemeral: true });
+        return;
+      }
+
+      if (subcommand === 'edit') {
+        const blacklistId = interaction.options.getString('blacklist_id')?.trim() ?? '';
+        if (!/^RB-[A-F0-9]{12}$/.test(blacklistId)) {
+          await interaction.reply({ content: 'Enter a valid blacklist ID (for example, RB-0123456789AB).', ephemeral: true });
+          return;
+        }
+        const currentEntry = store.getByBlacklistId(blacklistSourceGuildId, blacklistId);
+        if (!currentEntry) {
+          await interaction.reply({ content: `No blacklist entry found with ID ${blacklistId}.`, ephemeral: true });
+          return;
+        }
+
+        const nextUserId = interaction.options.getString('user_id')?.trim() || currentEntry.user_id;
+        if (!/^\d{17,20}$/.test(nextUserId)) {
+          await interaction.reply({ content: 'Enter a valid Discord user ID.', ephemeral: true });
+          return;
+        }
+        const reasonInput = interaction.options.getString('reason');
+        const robloxInput = interaction.options.getString('roblox_username');
+        const proofUrlInput = interaction.options.getString('proof_url');
+        const proofImage = interaction.options.getAttachment('proof_image');
+        const clearProof = interaction.options.getBoolean('clear_proof') ?? false;
+        if (clearProof && (proofUrlInput || proofImage)) {
+          await interaction.reply({ content: 'Use clear_proof or provide new proof, not both.', ephemeral: true });
+          return;
+        }
+        if (store.get(blacklistSourceGuildId, nextUserId) && nextUserId !== currentEntry.user_id) {
+          await interaction.reply({ content: `<@${nextUserId}> already has a blacklist entry.`, ephemeral: true });
+          return;
+        }
+
+        const proofUrl = clearProof
+          ? ''
+          : proofUrlInput === null
+            ? currentEntry.proof_url
+            : normalizeHttpUrl(proofUrlInput.trim());
+        if (proofUrlInput && !proofUrl) {
+          await interaction.reply({ content: 'Proof links must use a valid http:// or https:// URL.', ephemeral: true });
+          return;
+        }
+
+        await interaction.deferReply({ ephemeral: true });
+        let username = currentEntry.username;
+        if (nextUserId !== currentEntry.user_id) {
+          try {
+            username = (await client.users.fetch(nextUserId)).username?.slice(0, 100) ?? '';
+          } catch {
+            username = '';
+          }
+          try {
+            await interaction.guild.members.ban(nextUserId, {
+              reason: reasonForBan(reasonInput ?? currentEntry.reason, interaction.user.id),
+            });
+          } catch (error) {
+            await interaction.editReply(`Could not ban the replacement user ID: ${error.message}`);
+            return;
+          }
+        }
+
+        const proofImageUrl = clearProof ? '' : proofImage?.url ?? currentEntry.proof_image_url;
+        const proofImageType = clearProof ? '' : proofImage?.contentType ?? currentEntry.proof_image_type;
+
+        const updatedEntry = {
+          ...currentEntry,
+          user_id: nextUserId,
+          username,
+          roblox_username: robloxInput === null ? currentEntry.roblox_username : robloxInput.trim(),
+          reason: reasonInput === null ? currentEntry.reason : reasonInput.trim(),
+          proof_url: proofUrl,
+          proof_image_url: proofImageUrl,
+          proof_image_type: proofImageType,
+        };
+        if (!store.updateEntry(blacklistSourceGuildId, blacklistId, updatedEntry)) {
+          if (nextUserId !== currentEntry.user_id) {
+            await interaction.guild.members.unban(nextUserId, 'Blacklist edit could not be saved').catch(() => {});
+          }
+          await interaction.editReply('Could not update that blacklist entry.');
+          return;
+        }
+
+        if (nextUserId !== currentEntry.user_id) {
+          store.recordHistory(blacklistSourceGuildId, currentEntry.user_id, 'removed', interaction.user.id, currentEntry, `Edited as ${blacklistId}`);
+          store.recordHistory(blacklistSourceGuildId, nextUserId, 'added', interaction.user.id, updatedEntry, `Edited from ${currentEntry.user_id}`);
+          await interaction.guild.members.unban(currentEntry.user_id, `Blacklist entry ${blacklistId} edited`).catch(() => {});
+        } else {
+          store.recordHistory(blacklistSourceGuildId, nextUserId, 'added', interaction.user.id, updatedEntry, `Edited blacklist ${blacklistId}`);
+        }
+
+        await syncPublicBlacklist();
+        await sendBlacklistAudit('edited', interaction, nextUserId, updatedEntry.reason, undefined, updatedEntry);
+        await interaction.editReply(`Updated blacklist entry **${blacklistId}** for <@${nextUserId}>.`);
         return;
       }
 

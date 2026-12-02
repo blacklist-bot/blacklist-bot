@@ -55,7 +55,7 @@ function makeEntryCard(entry, index) {
   identity.className = 'card-identity';
   const label = document.createElement('span');
   label.className = 'card-index';
-  label.textContent = `ENTRY ${String(index + 1).padStart(3, '0')}`;
+  label.textContent = `ENTRY ${String(index + 1).padStart(3, '0')}${entry.blacklistId ? ` · ${entry.blacklistId}` : ''}`;
   const username = document.createElement('span');
   username.className = 'card-username';
   username.textContent = entry.username || 'Username unavailable';
@@ -72,6 +72,20 @@ function makeEntryCard(entry, index) {
   date.className = 'card-date';
   date.textContent = `ADDED ${formatDate(entry.addedAt)}`;
   card.append(date);
+
+  if (entry.robloxUsername) {
+    const roblox = document.createElement('p');
+    roblox.className = 'card-roblox';
+    const label = document.createElement('span');
+    label.textContent = 'ROBLOX';
+    const profile = makeLink(
+      `https://www.roblox.com/search/users?keyword=${encodeURIComponent(entry.robloxUsername)}`,
+      entry.robloxUsername,
+    );
+    profile.className = 'roblox-link';
+    roblox.append(label, profile);
+    card.append(roblox);
+  }
 
   const reasonBlock = document.createElement('section');
   reasonBlock.className = 'card-section';
@@ -123,7 +137,7 @@ function makeEntryCard(entry, index) {
 
 function render() {
   const query = searchElement.value.trim().toLowerCase();
-  const visibleEntries = entries.filter((entry) => [entry.userId, entry.username, entry.reason, entry.proofUrl]
+  const visibleEntries = entries.filter((entry) => [entry.userId, entry.blacklistId, entry.username, entry.robloxUsername, entry.reason, entry.proofUrl]
     .some((value) => value.toLowerCase().includes(query)));
   entriesElement.replaceChildren();
   countElement.textContent = String(entries.length).padStart(2, '0');
@@ -151,7 +165,9 @@ async function loadBlacklist() {
       ? data.entries.filter((entry) => /^\d{17,20}$/.test(entry.userId) && typeof entry.addedAt === 'string')
         .map((entry) => ({
           ...entry,
+          blacklistId: typeof entry.blacklistId === 'string' ? entry.blacklistId.slice(0, 24) : '',
           username: typeof entry.username === 'string' ? entry.username.slice(0, 100) : '',
+          robloxUsername: typeof entry.robloxUsername === 'string' ? entry.robloxUsername.slice(0, 100) : '',
           reason: typeof entry.reason === 'string' ? entry.reason.slice(0, 400) : '',
           proofUrl: safeHttpUrl(entry.proofUrl)?.href || '',
           proofImageUrl: safeHttpUrl(entry.proofImageUrl)?.href || '',
