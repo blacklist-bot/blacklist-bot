@@ -601,8 +601,8 @@ test('Pages publisher writes only public IDs and dates to the repository snapsho
   assert.equal(JSON.stringify(snapshot).includes('moderator-id'), false);
   assert.equal(requests[1].options.headers.Authorization, 'Bearer test-token');
   assert.equal(requests[2].options.method, 'POST');
-  assert.match(requests[2].url, /\/dispatches$/);
-  assert.deepEqual(JSON.parse(requests[2].options.body), { event_type: 'blacklist-data-updated' });
+  assert.match(requests[2].url, /\/actions\/workflows\/pages\.yml\/dispatches$/);
+  assert.deepEqual(JSON.parse(requests[2].options.body), { ref: 'main' });
 });
 
 test('Pages publisher retries a conflicting snapshot write against the latest content', async () => {
@@ -741,7 +741,7 @@ test('Pages publisher reports when the snapshot is saved but deployment dispatch
 
   assert.equal(await publisher.publish([], 'Relay. Blacklists'), false);
   assert.match(errors[0], /Snapshot was saved, but Pages deployment could not be triggered/);
-  assert.match(errors[0], /Contents read\/write permission/);
+  assert.match(errors[0], /Actions write permission/);
 });
 
 test('Pages sync preserves prior records unless an explicit removal is recorded', async () => {

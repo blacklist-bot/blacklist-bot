@@ -164,11 +164,11 @@ function createPagesPublisher({
       }
 
       const deploymentResponse = await fetchImpl(
-        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/dispatches`,
+        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/pages.yml/dispatches`,
         {
           method: 'POST',
           headers: { ...headersFor(activeToken), 'Content-Type': 'application/json' },
-          body: JSON.stringify({ event_type: 'blacklist-data-updated' }),
+          body: JSON.stringify({ ref: branch }),
         },
       );
       if (!deploymentResponse.ok) {
@@ -178,7 +178,7 @@ function createPagesPublisher({
         } catch {}
         logger.error(
           `Snapshot was saved, but Pages deployment could not be triggered (HTTP ${deploymentResponse.status})` +
-          `${detail ? `: ${detail}` : ''}. The bot token needs Contents read/write permission to this repository.`,
+          `${detail ? `: ${detail}` : ''}. The bot token needs Actions write permission to trigger this workflow.`,
         );
         return false;
       }

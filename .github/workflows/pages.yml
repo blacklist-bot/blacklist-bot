@@ -6,8 +6,6 @@ on:
     paths:
       - docs/**
       - .github/workflows/pages.yml
-  repository_dispatch:
-    types: [blacklist-data-updated]
   workflow_dispatch:
 
 permissions:
