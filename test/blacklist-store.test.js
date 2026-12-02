@@ -656,6 +656,7 @@ test('Pages publisher reports invalid token permissions clearly', async () => {
   const errors = [];
   const publisher = createPagesPublisher({
     token: 'invalid-token',
+    fallbackToken: '',
     repository: 'owner/repo',
     logger: { warn() {}, error(message) { errors.push(message); } },
     fetchImpl: async () => ({
@@ -668,6 +669,34 @@ test('Pages publisher reports invalid token permissions clearly', async () => {
   assert.equal(await publisher.publish([], 'Relay. Blacklists'), false);
   assert.match(errors[0], /Bad credentials/);
   assert.match(errors[0], /GITHUB_PAGES_TOKEN is valid/);
+});
+
+test('Pages publisher retries with the configured GitHub token when the Pages token is rejected', async () => {
+  const requests = [];
+  const warnings = [];
+  const publisher = createPagesPublisher({
+    token: 'rejected-pages-token',
+    fallbackToken: 'valid-github-token',
+    repository: 'owner/repo',
+    logger: { warn(message) { warnings.push(message); }, error() {} },
+    fetchImpl: async (url, options = {}) => {
+      requests.push({ url, options });
+      if (options.headers.Authorization === 'Bearer rejected-pages-token') {
+        return { ok: false, status: 401, json: async () => ({ message: 'Bad credentials' }) };
+      }
+      if (!options.method) {
+        return { ok: true, status: 200, json: async () => ({ sha: 'current-sha', content: Buffer.from('{"entries":[]}').toString('base64') }) };
+      }
+      return { ok: true, status: 200 };
+    },
+  });
+
+  assert.equal(await publisher.publish([], 'Relay. Blacklists'), true);
+  assert.equal(requests.length, 3);
+  assert.equal(requests[0].options.headers.Authorization, 'Bearer rejected-pages-token');
+  assert.equal(requests[1].options.headers.Authorization, 'Bearer valid-github-token');
+  assert.equal(requests[2].options.headers.Authorization, 'Bearer valid-github-token');
+  assert.equal(warnings.length, 1);
 });
 
 test('Pages sync preserves prior records unless an explicit removal is recorded', async () => {
