@@ -7,6 +7,20 @@ function hashUserId(userId) {
   return createHash('sha256').update(userId).digest('hex');
 }
 
+function describeAuthorizationFailure(status, detail, fallbackAttempted) {
+  const reason = detail ? `: ${detail}` : '';
+  if (status === 401) {
+    const tried = fallbackAttempted
+      ? 'All configured GitHub credentials were rejected'
+      : 'The primary configured GitHub credential was rejected';
+    const fallback = fallbackAttempted
+      ? ''
+      : '; no alternate GITHUB_TOKEN/GH_TOKEN credential was configured in the running process';
+    return `${tried} (HTTP 401${reason})${fallback}. Check the token value loaded by the running bot; 401 means GitHub does not recognize that credential, not that Contents permissions are missing.`;
+  }
+  return `GitHub denied repository access (HTTP 403${reason}). Confirm the token is authorized for this exact repository with Contents read/write permission${detail.toLowerCase().includes('sso') ? ' and organization SSO access' : ''}.`;
+}
+
 function createPagesPublisher({
   token = process.env.GITHUB_PAGES_TOKEN || process.env.GITHUB_TOKEN || process.env.GH_TOKEN,
   fallbackToken = process.env.GITHUB_TOKEN || process.env.GH_TOKEN,
@@ -58,12 +72,14 @@ function createPagesPublisher({
 
     try {
       let activeToken = token;
+      let fallbackAttempted = false;
       let currentResponse = await fetchImpl(`${endpoint}?ref=${encodeURIComponent(branch)}`, {
         headers: headersFor(activeToken),
       });
       if (currentResponse.status === 401 && fallbackToken && fallbackToken !== activeToken) {
-        logger.warn('GITHUB_PAGES_TOKEN was rejected; retrying with the configured GITHUB_TOKEN/GH_TOKEN.');
+        logger.warn('The primary configured GitHub token was rejected; retrying with GITHUB_TOKEN/GH_TOKEN.');
         activeToken = fallbackToken;
+        fallbackAttempted = true;
         currentResponse = await fetchImpl(`${endpoint}?ref=${encodeURIComponent(branch)}`, {
           headers: headersFor(activeToken),
         });
@@ -105,12 +121,10 @@ function createPagesPublisher({
         try {
           detail = (await currentResponse.json()).message || '';
         } catch {}
-        logger.error(
-          `Could not read Pages data file (HTTP ${currentResponse.status})${detail ? `: ${detail}` : ''}.` +
-          (currentResponse.status === 401 || currentResponse.status === 403
-            ? ' Check that GITHUB_PAGES_TOKEN is valid and has Contents read/write access.'
-            : ''),
-        );
+        const authorizationFailure = currentResponse.status === 401 || currentResponse.status === 403
+          ? ` ${describeAuthorizationFailure(currentResponse.status, detail, fallbackAttempted)}`
+          : '';
+        logger.error(`Could not read Pages data file (HTTP ${currentResponse.status})${detail ? `: ${detail}` : ''}.${authorizationFailure}`);
         return false;
       }
 
@@ -142,12 +156,10 @@ function createPagesPublisher({
         try {
           detail = (await updateResponse.json()).message || '';
         } catch {}
-        logger.error(
-          `Could not publish Pages data (HTTP ${updateResponse.status})${detail ? `: ${detail}` : ''}.` +
-          (updateResponse.status === 401 || updateResponse.status === 403
-            ? ' Check that GITHUB_PAGES_TOKEN is valid and has Contents read/write access.'
-            : ''),
-        );
+        const authorizationFailure = updateResponse.status === 401 || updateResponse.status === 403
+          ? ` ${describeAuthorizationFailure(updateResponse.status, detail, fallbackAttempted)}`
+          : '';
+        logger.error(`Could not publish Pages data (HTTP ${updateResponse.status})${detail ? `: ${detail}` : ''}.${authorizationFailure}`);
         return false;
       }
 

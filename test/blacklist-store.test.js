@@ -652,7 +652,7 @@ test('Pages publisher retries a conflicting snapshot write against the latest co
   ]);
 });
 
-test('Pages publisher reports invalid token permissions clearly', async () => {
+test('Pages publisher explains that 401 indicates a rejected token, not missing permissions', async () => {
   const errors = [];
   const publisher = createPagesPublisher({
     token: 'invalid-token',
@@ -668,7 +668,27 @@ test('Pages publisher reports invalid token permissions clearly', async () => {
 
   assert.equal(await publisher.publish([], 'Relay. Blacklists'), false);
   assert.match(errors[0], /Bad credentials/);
-  assert.match(errors[0], /GITHUB_PAGES_TOKEN is valid/);
+  assert.match(errors[0], /credential was rejected/);
+  assert.match(errors[0], /no alternate GITHUB_TOKEN\/GH_TOKEN credential was configured/);
+  assert.match(errors[0], /not that Contents permissions are missing/);
+});
+
+test('Pages publisher gives repository permission guidance for 403 responses', async () => {
+  const errors = [];
+  const publisher = createPagesPublisher({
+    token: 'valid-token-without-repository-access',
+    fallbackToken: '',
+    repository: 'owner/repo',
+    logger: { warn() {}, error(message) { errors.push(message); } },
+    fetchImpl: async () => ({
+      ok: false,
+      status: 403,
+      json: async () => ({ message: 'Resource not accessible by integration' }),
+    }),
+  });
+
+  assert.equal(await publisher.publish([], 'Relay. Blacklists'), false);
+  assert.match(errors[0], /Contents read\/write permission/);
 });
 
 test('Pages publisher retries with the configured GitHub token when the Pages token is rejected', async () => {
