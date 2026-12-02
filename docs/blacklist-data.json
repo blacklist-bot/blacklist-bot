@@ -1,10 +1,20 @@
 {
   "sourceGuildName": "Relay. Blacklists",
-  "generatedAt": "2026-12-02T18:52:38.241Z",
-  "removedUserHashes": [
-    "b8cc9f171d60e648b192840af7ae53ca81423127995e2083b2745ce22a25747d"
-  ],
+  "generatedAt": "2026-12-02T18:53:39.795Z",
+  "removedUserHashes": [],
   "entries": [
+    {
+      "userId": "1548641947520999447",
+      "blacklistId": "RB-5F5C1F1D5734",
+      "username": "mrarthur0823",
+      "robloxUsername": "TBC",
+      "addedAt": "2026-12-02 18:53:36",
+      "updatedAt": "2026-12-02 18:53:36",
+      "reason": "extreme false accusations alongside being underage for discord - evidence will be attached when image handling is fixed on the website",
+      "proofUrl": "",
+      "proofImageUrl": "",
+      "proofImageType": ""
+    },
     {
       "userId": "1537930135003467918",
       "blacklistId": "RB-2E2623135996",
