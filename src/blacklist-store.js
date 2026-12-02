@@ -39,17 +39,27 @@ function createBlacklistStore(databasePath = process.env.DATABASE_PATH || 'data/
   }
   const rowsWithoutBlacklistIds = database.prepare(
     'SELECT guild_id, user_id FROM blacklist WHERE blacklist_id = ? OR blacklist_id IS NULL',
-  ).all('');
+  );
+  const blacklistIdExists = database.prepare('SELECT 1 FROM blacklist WHERE blacklist_id = ?');
   const setBlacklistId = database.prepare(
     'UPDATE blacklist SET blacklist_id = ?, updated_at = CASE WHEN updated_at = ? THEN created_at ELSE updated_at END WHERE guild_id = ? AND user_id = ?',
   );
   const setUpdatedAt = database.prepare(
     'UPDATE blacklist SET updated_at = created_at WHERE updated_at = ?',
   );
-  setUpdatedAt.run('');
-  for (const row of rowsWithoutBlacklistIds) {
-    setBlacklistId.run(generateBlacklistId(), '', row.guild_id, row.user_id);
-  }
+  const backfillBlacklistIds = database.transaction(() => {
+    setUpdatedAt.run('');
+    let updated = 0;
+    for (const row of rowsWithoutBlacklistIds.all('')) {
+      let blacklistId;
+      do {
+        blacklistId = generateBlacklistId();
+      } while (blacklistIdExists.get(blacklistId));
+      updated += setBlacklistId.run(blacklistId, '', row.guild_id, row.user_id).changes;
+    }
+    return updated;
+  });
+  backfillBlacklistIds();
   database.exec('CREATE UNIQUE INDEX IF NOT EXISTS blacklist_record_id ON blacklist(blacklist_id)');
   database.exec(`
     CREATE TABLE IF NOT EXISTS managed_blacklist_bans (
@@ -178,6 +188,7 @@ function createBlacklistStore(databasePath = process.env.DATABASE_PATH || 'data/
     },
     get: (guildId, userId) => getEntry.get(guildId, userId),
     getByBlacklistId: (guildId, blacklistId) => getByBlacklistId.get(guildId, blacklistId),
+    ensureBlacklistIds: backfillBlacklistIds,
     updateEntry(guildId, blacklistId, entry) {
       return updateEntry.run(
         entry.user_id,

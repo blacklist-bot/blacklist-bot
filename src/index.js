@@ -14,6 +14,7 @@ const { enforceBlacklist } = require('./blacklist-enforcement');
 const { sendBlacklistNotice } = require('./blacklist-notifications');
 const { resolveGuildName } = require('./source-guild-name');
 const { createPagesPublisher } = require('./pages-publisher');
+const { lookupRobloxUser } = require('./roblox-lookup');
 const { normalizeHttpUrl } = require('./url-validation');
 const { MAX_IMAGE_BYTES, parseReport, sendReport } = require('./report-webhook');
 const { createReportServer } = require('./report-server');
@@ -61,6 +62,7 @@ async function getBlacklistSourceName() {
 }
 
 async function syncPublicBlacklist() {
+  store.ensureBlacklistIds();
   const entries = store.list(blacklistSourceGuildId);
   for (const entry of entries) {
     if (entry.username) continue;
@@ -207,6 +209,37 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 
   try {
+    if (interaction.commandName === 'roblox-search') {
+      await interaction.deferReply({ ephemeral: true });
+      try {
+        const account = await lookupRobloxUser(interaction.options.getString('username'));
+        if (!account) {
+          await interaction.editReply('No Roblox account was found with that username.');
+          return;
+        }
+
+        const embed = new EmbedBuilder()
+          .setColor(account.isBanned ? 0xc0392b : 0x2e8b57)
+          .setTitle(account.displayName || account.username)
+          .setURL(`https://www.roblox.com/users/${account.id}/profile`)
+          .setDescription(account.description || 'This account has no public description.')
+          .addFields(
+            { name: 'Username', value: account.username, inline: true },
+            { name: 'User ID', value: account.id, inline: true },
+            { name: 'Roblox ban status', value: account.isBanned ? 'Banned' : 'Not banned', inline: true },
+            { name: 'Verified badge', value: account.hasVerifiedBadge ? 'Yes' : 'No', inline: true },
+            { name: 'Friends', value: account.friends === null ? 'Unavailable' : String(account.friends), inline: true },
+            { name: 'Followers', value: account.followers === null ? 'Unavailable' : String(account.followers), inline: true },
+            { name: 'Created', value: account.createdAt || 'Unavailable', inline: false },
+          );
+        await interaction.editReply({ embeds: [embed] });
+      } catch (error) {
+        console.error('Roblox account lookup failed:', error.message);
+        await interaction.editReply(error.message || 'Roblox account lookup is temporarily unavailable.');
+      }
+      return;
+    }
+
     if (interaction.commandName === 'report-user') {
       if (!reportWebhook) {
         await interaction.reply({ content: 'User reporting is not configured right now.', ephemeral: true });
@@ -378,7 +411,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         }
 
         store.recordHistory(blacklistSourceGuildId, userId, 'added', interaction.user.id, store.get(blacklistSourceGuildId, userId));
-        await syncPublicBlacklist();
+        const published = await syncPublicBlacklist();
         await sendBlacklistAudit(
           'added',
           interaction,
@@ -387,7 +420,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
           undefined,
           store.get(blacklistSourceGuildId, userId),
         );
-        await interaction.editReply(`Blacklisted and banned <@${userId}> from this server.`);
+        await interaction.editReply(
+          `Blacklisted and banned <@${userId}> from this server.` +
+          (published ? '' : ' The public website could not be updated; an admin should check the Pages token and bot logs.'),
+        );
         return;
       }
 
@@ -400,7 +436,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         }
         store.recordHistory(blacklistSourceGuildId, userId, 'removed', interaction.user.id, existingEntry, reason);
         store.remove(blacklistSourceGuildId, userId);
-        await syncPublicBlacklist();
+        const published = await syncPublicBlacklist();
 
         let unbanned = false;
         try {
@@ -412,7 +448,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
         await sendBlacklistAudit('removed', interaction, userId, reason, unbanned, existingEntry);
         const status = unbanned ? ' and unbanned them' : '';
-        await interaction.reply({ content: `Removed <@${userId}> from this server's blacklist${status}.`, ephemeral: true });
+        await interaction.reply({
+          content: `Removed <@${userId}> from this server's blacklist${status}.` +
+            (published ? '' : ' The public website could not be updated; an admin should check the Pages token and bot logs.'),
+          ephemeral: true,
+        });
         return;
       }
 
@@ -504,9 +544,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
           store.recordHistory(blacklistSourceGuildId, nextUserId, 'added', interaction.user.id, updatedEntry, `Edited blacklist ${blacklistId}`);
         }
 
-        await syncPublicBlacklist();
+        const published = await syncPublicBlacklist();
         await sendBlacklistAudit('edited', interaction, nextUserId, updatedEntry.reason, undefined, updatedEntry);
-        await interaction.editReply(`Updated blacklist entry **${blacklistId}** for <@${nextUserId}>.`);
+        await interaction.editReply(
+          `Updated blacklist entry **${blacklistId}** for <@${nextUserId}>.` +
+          (published ? '' : ' The public website could not be updated; an admin should check the Pages token and bot logs.'),
+        );
         return;
       }
 

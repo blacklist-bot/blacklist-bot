@@ -152,6 +152,18 @@ function createCommands() {
           .setRequired(true),
       ),
     new SlashCommandBuilder()
+      .setName('roblox-search')
+      .setDescription('Look up a public Roblox account')
+      .setDefaultMemberPermissions(null)
+      .addStringOption((option) =>
+        option
+          .setName('username')
+          .setDescription('Roblox username to search')
+          .setMinLength(3)
+          .setMaxLength(20)
+          .setRequired(true),
+      ),
+    new SlashCommandBuilder()
       .setName('report-user')
       .setDescription('Submit a user report for admin review')
       .setDefaultMemberPermissions(null)

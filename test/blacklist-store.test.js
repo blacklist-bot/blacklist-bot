@@ -12,6 +12,7 @@ const { sendBlacklistNotice } = require('../src/blacklist-notifications');
 const { resolveGuildName } = require('../src/source-guild-name');
 const { createCommands } = require('../src/commands');
 const { createPagesPublisher } = require('../src/pages-publisher');
+const { lookupRobloxUser } = require('../src/roblox-lookup');
 const { normalizeHttpUrl } = require('../src/url-validation');
 const { parseReport, sendReport } = require('../src/report-webhook');
 const { createReportServer } = require('../src/report-server');
@@ -124,6 +125,15 @@ test('existing blacklist entries receive stable unique IDs during migration', ()
       assert.match(migratedId, /^RB-[A-F0-9]{12}$/);
       assert.equal(reopenedStore.get('guild-a', '12345678901234567').blacklist_id, migratedId);
       assert.equal(reopenedStore.get('guild-a', '12345678901234567').roblox_username, '');
+      const database = new Database(databasePath);
+      database.prepare('INSERT INTO blacklist (guild_id, user_id, created_by) VALUES (?, ?, ?)').run(
+        'guild-b',
+        '22345678901234567',
+        'mod-2',
+      );
+      database.close();
+      assert.equal(reopenedStore.ensureBlacklistIds(), 1);
+      assert.match(reopenedStore.get('guild-b', '22345678901234567').blacklist_id, /^RB-[A-F0-9]{12}$/);
     } finally {
       reopenedStore.close();
     }
@@ -464,6 +474,7 @@ test('slash-command descriptions use Relay. Blacklists and stay within Discord l
   const deepSearch = commands.find((command) => command.name === 'deep-search');
   const reportUser = commands.find((command) => command.name === 'report-user');
   const checkUser = commands.find((command) => command.name === 'check-user');
+  const robloxSearch = commands.find((command) => command.name === 'roblox-search');
 
   assert.equal(blacklist.description, 'Manage Relay. Blacklists');
   assert.equal(blacklist.options.find((option) => option.name === 'list').description, 'List users in Relay. Blacklists');
@@ -474,6 +485,7 @@ test('slash-command descriptions use Relay. Blacklists and stay within Discord l
   assert.ok(reportUser.options.some((option) => option.name === 'proof_url' && !option.required));
   assert.ok(reportUser.options.some((option) => option.name === 'proof_image' && !option.required));
   assert.ok(checkUser.options.some((option) => option.name === 'user_id' && option.required));
+  assert.ok(robloxSearch.options.some((option) => option.name === 'username' && option.required));
   assert.ok(commands.every((command) => command.description.length <= 100));
   assert.ok(blacklist.options.every((option) => option.description.length <= 100));
   const add = blacklist.options.find((option) => option.name === 'add');
@@ -486,6 +498,60 @@ test('slash-command descriptions use Relay. Blacklists and stay within Discord l
   assert.ok(edit.options.some((option) => option.name === 'proof_url' && option.required === false));
   assert.ok(edit.options.some((option) => option.name === 'proof_image' && option.required === false));
   assert.ok(edit.options.some((option) => option.name === 'clear_proof' && option.required === false));
+});
+
+test('Roblox lookup resolves username and returns public account details', async () => {
+  const requests = [];
+  const responses = new Map([
+    ['https://users.roblox.com/v1/usernames/users', { data: [{ id: 123, name: 'TestUser', displayName: 'Test Display' }] }],
+    ['https://users.roblox.com/v1/users/123', {
+      id: 123,
+      name: 'TestUser',
+      displayName: 'Test Display',
+      description: 'Public bio',
+      created: '2020-01-02T03:04:05.000Z',
+      isBanned: false,
+      hasVerifiedBadge: true,
+    }],
+    ['https://friends.roblox.com/v1/users/123/followers/count', { count: 42 }],
+    ['https://friends.roblox.com/v1/users/123/friends/count', { count: 7 }],
+  ]);
+  const account = await lookupRobloxUser(' TestUser ', {
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      return { ok: true, json: async () => responses.get(url) };
+    },
+  });
+
+  assert.deepEqual(account, {
+    id: '123',
+    username: 'TestUser',
+    displayName: 'Test Display',
+    description: 'Public bio',
+    createdAt: '2020-01-02T03:04:05.000Z',
+    isBanned: false,
+    hasVerifiedBadge: true,
+    followers: 42,
+    friends: 7,
+  });
+  assert.equal(requests[0].options.method, 'POST');
+  assert.deepEqual(JSON.parse(requests[0].options.body), {
+    usernames: ['TestUser'],
+    excludeBannedUsers: false,
+  });
+});
+
+test('Roblox lookup validates usernames and handles accounts that are not found', async () => {
+  let fetchCount = 0;
+  await assert.rejects(lookupRobloxUser('bad username', {
+    fetchImpl: async () => { fetchCount += 1; },
+  }), /3 to 20 letters/);
+  assert.equal(fetchCount, 0);
+
+  const account = await lookupRobloxUser('ValidName', {
+    fetchImpl: async () => ({ ok: true, json: async () => ({ data: [] }) }),
+  });
+  assert.equal(account, null);
 });
 
 test('Pages publisher writes only public IDs and dates to the repository snapshot', async () => {
@@ -534,6 +600,74 @@ test('Pages publisher writes only public IDs and dates to the repository snapsho
   }]);
   assert.equal(JSON.stringify(snapshot).includes('moderator-id'), false);
   assert.equal(requests[1].options.headers.Authorization, 'Bearer test-token');
+});
+
+test('Pages publisher retries a conflicting snapshot write against the latest content', async () => {
+  const requests = [];
+  let readCount = 0;
+  let writeCount = 0;
+  const publisher = createPagesPublisher({
+    token: 'test-token',
+    repository: 'owner/repo',
+    logger: { warn() {}, error() {} },
+    fetchImpl: async (url, options = {}) => {
+      requests.push({ url, options });
+      if (!options.method) {
+        readCount += 1;
+        const snapshot = {
+          entries: [{ userId: '111111111111111111', username: 'existing', addedAt: '2026-01-01' }],
+        };
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            sha: readCount === 1 ? 'old-sha' : 'new-sha',
+            content: Buffer.from(JSON.stringify(snapshot)).toString('base64'),
+          }),
+        };
+      }
+      writeCount += 1;
+      if (writeCount === 1) {
+        return { ok: false, status: 409, json: async () => ({ message: 'Conflict' }) };
+      }
+      return { ok: true, status: 200 };
+    },
+  });
+
+  const published = await publisher.publish([{
+    user_id: '222222222222222222',
+    blacklist_id: 'RB-0123456789AB',
+    created_at: '2026-02-01',
+  }], 'Relay. Blacklists');
+
+  assert.equal(published, true);
+  assert.equal(readCount, 2);
+  assert.equal(writeCount, 2);
+  const finalBody = JSON.parse(requests.at(-1).options.body);
+  assert.equal(finalBody.sha, 'new-sha');
+  const snapshot = JSON.parse(Buffer.from(finalBody.content, 'base64').toString('utf8'));
+  assert.deepEqual(snapshot.entries.map((entry) => entry.userId).sort(), [
+    '111111111111111111',
+    '222222222222222222',
+  ]);
+});
+
+test('Pages publisher reports invalid token permissions clearly', async () => {
+  const errors = [];
+  const publisher = createPagesPublisher({
+    token: 'invalid-token',
+    repository: 'owner/repo',
+    logger: { warn() {}, error(message) { errors.push(message); } },
+    fetchImpl: async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ message: 'Bad credentials' }),
+    }),
+  });
+
+  assert.equal(await publisher.publish([], 'Relay. Blacklists'), false);
+  assert.match(errors[0], /Bad credentials/);
+  assert.match(errors[0], /GITHUB_PAGES_TOKEN is valid/);
 });
 
 test('Pages sync preserves prior records unless an explicit removal is recorded', async () => {

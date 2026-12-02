@@ -14,7 +14,7 @@ function createPagesPublisher({
   fetchImpl = globalThis.fetch,
   logger = console,
 } = {}) {
-  async function publish(entries, sourceGuildName, removedUserIds = [], addedUserIds = []) {
+  async function publish(entries, sourceGuildName, removedUserIds = [], addedUserIds = [], attempt = 0) {
     if (!token) {
       logger.warn('GITHUB_PAGES_TOKEN is not configured; public blacklist sync is disabled.');
       return false;
@@ -90,7 +90,16 @@ function createPagesPublisher({
           return false;
         }
       } else if (currentResponse.status !== 404) {
-        logger.error(`Could not read Pages data file (HTTP ${currentResponse.status}).`);
+        let detail = '';
+        try {
+          detail = (await currentResponse.json()).message || '';
+        } catch {}
+        logger.error(
+          `Could not read Pages data file (HTTP ${currentResponse.status})${detail ? `: ${detail}` : ''}.` +
+          (currentResponse.status === 401 || currentResponse.status === 403
+            ? ' Check that GITHUB_PAGES_TOKEN is valid and has Contents read/write access.'
+            : ''),
+        );
         return false;
       }
 
@@ -114,7 +123,20 @@ function createPagesPublisher({
         body: JSON.stringify(body),
       });
       if (!updateResponse.ok) {
-        logger.error(`Could not publish Pages data (HTTP ${updateResponse.status}).`);
+        if (updateResponse.status === 409 && attempt < 2) {
+          logger.warn('Pages data changed during publish; retrying with the latest snapshot.');
+          return publish(entries, sourceGuildName, removedUserIds, addedUserIds, attempt + 1);
+        }
+        let detail = '';
+        try {
+          detail = (await updateResponse.json()).message || '';
+        } catch {}
+        logger.error(
+          `Could not publish Pages data (HTTP ${updateResponse.status})${detail ? `: ${detail}` : ''}.` +
+          (updateResponse.status === 401 || updateResponse.status === 403
+            ? ' Check that GITHUB_PAGES_TOKEN is valid and has Contents read/write access.'
+            : ''),
+        );
         return false;
       }
 
