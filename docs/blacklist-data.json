@@ -1,20 +1,10 @@
 {
   "sourceGuildName": "Relay. Blacklists",
-  "generatedAt": "2026-12-13T20:56:22.942Z",
-  "removedUserHashes": [],
+  "generatedAt": "2026-12-13T21:11:35.834Z",
+  "removedUserHashes": [
+    "dcc08f25ff3453c32ed9847789004e8b7a3cdb4a02acbb8da95b773522613d51"
+  ],
   "entries": [
-    {
-      "userId": "1475478203186413750",
-      "blacklistId": "RB-81C0E954E5AD",
-      "username": "lilyc3245.",
-      "robloxUsername": "Bengerman34",
-      "addedAt": "2026-12-13 20:56:21",
-      "updatedAt": "2026-12-13 20:56:21",
-      "reason": "TESTING - ALT ACCOUNT",
-      "proofUrl": "",
-      "proofImageUrl": "",
-      "proofImageType": ""
-    },
     {
       "userId": "1548641947520999447",
       "blacklistId": "RB-5F5C1F1D5734",
